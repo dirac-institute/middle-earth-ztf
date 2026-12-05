@@ -57,6 +57,7 @@ the following night.
 |---|---|
 | `/root/VM.set` (not in the repo) | Written by IT when the VM is provisioned. The source of truth for the service account name, uid, and gid. |
 | `init.sh` | Host-level only: reads the service account from `/root/VM.set` and checks it exists on the VM, installs podman + podman-compose, enables `podman-restart.service` and makes it wait for NFS mounts at boot, checks the data directory and creates `scratch/`, `logs/` and `secrets/` in it, writes `.env`. Idempotent; safe to re-run. |
+| `systemd/podman-restart-wait-for-network-mounts.conf` | systemd drop-in that `init.sh` installs so `podman-restart.service` waits for NFS mounts at boot (see "Boot persistence"). |
 | `compose.yaml` | Three services: `web`, `archivist`, `monitoring`. |
 | `web/Dockerfile` | Apache httpd 2.4 with the site's static files and configuration. |
 | `web/conf/httpd.conf` | The virtual host: landing page, the two archive aliases, what is hidden. |
@@ -339,26 +340,16 @@ nothing retries. The archive would then stay down, and nights go unarchived,
 until someone notices. This happened on middle-earth-gpu after a reboot on
 2026-11-19.
 
-So `init.sh` gives the unit a drop-in,
+So `init.sh` installs the repo's
+`systemd/podman-restart-wait-for-network-mounts.conf` as a drop-in,
 `/etc/systemd/system/podman-restart.service.d/10-wait-for-network-mounts.conf`,
-that orders it after `remote-fs.target`. systemd reaches that target once
-every network mount in `/etc/fstab` is mounted, `/service/shire` included.
-It is `Wants=`, not `Requires=`: if a mount fails, podman still tries to start
-the containers, as it would without the drop-in. `init.sh` stops if
-`systemctl show -p After podman-restart.service` doesn't list
-`remote-fs.target` afterwards.
-
-`init.sh` then checks each network mount in `/etc/fstab` and warns about any
-that boot won't wait for:
-
-- **`nofail` or `noauto` mounts.** systemd leaves these out of
-  `remote-fs.target`. If `/service/shire` is one, ask IT to drop the option
-  or to make it `x-systemd.automount`.
-- **`x-systemd.automount` mounts are fine.** The automount point exists early
-  in boot, and reading under it waits until the share is mounted.
-
-A share mounted some other way (by autofs, or by hand) is not in `/etc/fstab`,
-so neither the drop-in nor the check knows about it.
+that orders the unit after `remote-fs.target`. systemd reaches that target
+once every network mount in `/etc/fstab` is mounted, `/service/shire`
+included. It is `Wants=`, not `Requires=`: if a mount fails, podman still
+tries to start the containers, as it would without the drop-in. `init.sh`
+stops if `systemctl show -p After podman-restart.service` doesn't list
+`remote-fs.target` afterwards. Edit the file in the repo and re-run
+`init.sh`, not the copy under `/etc`.
 
 After a reboot, check that `podman ps` shows all three containers Up, and
 that the journal shows the share mounted before the containers started:
