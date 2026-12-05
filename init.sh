@@ -84,6 +84,23 @@ systemctl enable --now podman-restart.service >/dev/null 2>&1 \
     && echo "podman-restart.service enabled" \
     || warn "could not enable podman-restart.service (containers won't restart at boot)"
 
+# Boot order: make podman-restart.service wait for NFS mounts
+# (remote-fs.target) so containers don't start before /service/shire is
+# mounted. The drop-in's own comments explain why.
+BOOT_ORDER_SRC="$REPO_DIR/systemd/podman-restart-wait-for-network-mounts.conf"
+BOOT_ORDER_DIR=/etc/systemd/system/podman-restart.service.d
+BOOT_ORDER_FILE="$BOOT_ORDER_DIR/10-wait-for-network-mounts.conf"
+# cmp -s: silent compare; only copy and reload when the content changed.
+if ! cmp -s "$BOOT_ORDER_SRC" "$BOOT_ORDER_FILE"; then
+    install -D -m 0644 "$BOOT_ORDER_SRC" "$BOOT_ORDER_FILE"
+    systemctl daemon-reload
+    echo "  ok   wrote $BOOT_ORDER_FILE"
+fi
+# Check systemd actually parsed and applied the drop-in.
+systemctl show -p After podman-restart.service | grep -qw 'remote-fs.target' \
+    || die "podman-restart.service is not ordered after remote-fs.target; check $BOOT_ORDER_FILE"
+echo "  ok   podman-restart.service starts after network mounts (remote-fs.target)"
+
 # ── Data directory ─────────────────────────────────────────────────────────
 echo
 echo "== Data directory ($DATA_ROOT) =="
